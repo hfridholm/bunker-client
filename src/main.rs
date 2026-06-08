@@ -3,9 +3,9 @@
  */
 
 use std::{
-  io::{self, BufReader, BufRead, Read, Write},
-  net::{TcpListener, TcpStream},
-  collections::{HashMap},
+  io::{self, Read, Write},
+  net::{TcpStream},
+  thread,
 };
 use rpassword;
 use colored::Colorize;
@@ -480,28 +480,45 @@ impl Client {
 /*
  *
  */
-fn main() {
-  let body = "username=alice&password=secret";
+fn run_reader(mut stream: TcpStream) -> io::Result<()> {
+  let mut buffer = [0u8; 1024];
 
-  match TcpStream::connect("127.0.0.1:7878") {
-    Ok(mut stream) => {
-      let mut reader = BufReader::new(stream.try_clone().unwrap());
-    }
-    Err(e) => {
-      eprintln!("Failed to connect: {}", e);
+  loop {
+    match stream.read(&mut buffer) {
+      Ok(0) => {
+        println!("Connection closed");
+        break;
+      }
+      Ok(n) => {
+        println!("Received: {}", String::from_utf8_lossy(&buffer[..n]));
+      }
+      Err(e) => {
+        eprintln!("Read error: {e}");
+        return Err(e);
+      }
     }
   }
 
+  Ok(())
+}
+
+/*
+ *
+ */
+fn run_writer(mut stream: TcpStream) -> io::Result<()> {
+  let stdin = io::stdin();
+  let mut stdout = io::stdout();
+  let mut input = String::new();
+
   loop {
     print!("> ");
-    io::stdout().flush().unwrap();
+    // Propagate error instead of unwrap
+    stdout.flush()?;
 
-    let mut input = String::new();
+    // Reuse buffer instead of reallocating
+    input.clear();
 
-    if let Err(err) = io::stdin().read_line(&mut input) {
-      println!("Error reading input: {}", err);
-      continue;
-    }
+    stdin.read_line(&mut input)?;
 
     let input = input.trim();
 
@@ -514,5 +531,39 @@ fn main() {
     } else {
       send_message(&input);
     }
+
+    stream.write_all(input.as_bytes())?;
   }
+}
+
+/*
+ *
+ */
+fn main() -> io::Result<()> {
+  // Try to connect to server
+  match TcpStream::connect("127.0.0.1:7878") {
+    Ok(stream) => {
+      let reader_stream = stream.try_clone()?;
+
+      let reader_handle = thread::spawn(move || {
+        if let Err(e) = run_reader(reader_stream) {
+          eprintln!("Reader error: {e}");
+        }
+      });
+
+      let writer_handle = thread::spawn(move || {
+        if let Err(e) = run_writer(stream) {
+          eprintln!("Writer error: {e}");
+        }
+      });
+
+      reader_handle.join().unwrap();
+      writer_handle.join().unwrap();
+    }
+    Err(e) => {
+      eprintln!("Failed to connect: {}", e);
+    }
+  }
+
+  Ok(())
 }
