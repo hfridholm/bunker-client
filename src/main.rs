@@ -1,31 +1,21 @@
+/*
+ *
+ */
+
 use std::{
   io::{self, BufReader, BufRead, Read, Write},
   net::{TcpListener, TcpStream},
   collections::{HashMap},
 };
 use rpassword;
+use colored::Colorize;
 
-#[derive(Debug)]
-struct HttpRequest {
-  method: String,
-  path: String,
-  version: String,
-  headers: HashMap<String, String>,
-  body: String,
-}
-
-#[derive(Debug)]
-struct HttpResponse {
-  version: String,
-  status: u16,
-  reason: String,
-  headers: HashMap<String, String>,
-  body: String,
-}
-
-fn get_string(args: &[&str], prompt: &str) -> Option<String> {
-  if let Some(room) = args.get(0) {
-    let trimmed = room.trim();
+/*
+ * Get the first argument or else prompt the user for a string
+ */
+fn get_arg_or_string(args: &[&str], prompt: &str) -> Option<String> {
+  if let Some(arg) = args.get(0) {
+    let trimmed = arg.trim();
 
     if trimmed.is_empty() {
       None
@@ -52,6 +42,9 @@ fn get_string(args: &[&str], prompt: &str) -> Option<String> {
   }
 }
 
+/*
+ * Prompt the user for a password, which is inputted invisibly
+ */
 fn get_password(prompt: &str) -> Option<String> {
   match rpassword::prompt_password(prompt) {
     Ok(input) => {
@@ -67,12 +60,158 @@ fn get_password(prompt: &str) -> Option<String> {
   }
 }
 
-fn handle_help(_args: &[&str]) {
-  println!("Available commands:");
+struct Command {
+  name: &'static str,
+  desc: &'static str,
+  args: &'static [Argument],
 }
 
+struct Argument {
+  name: &'static str,
+  desc: &'static str,
+  // required: bool,
+}
+
+const COMMANDS: &[Command] = &[
+  Command {
+    name: "help",
+    desc: "Show available commands",
+    args: &[],
+  },
+  Command {
+    name: "quit",
+    desc: "Quit the application",
+    args: &[],
+  },
+];
+
+const USER_COMMANDS: &[Command] = &[
+  Command {
+    name: "signup",
+    desc: "Sign up new user",
+    args: &[
+      Argument {
+        name: "name",
+        desc: "Name of user signing up",
+      }
+    ],
+  },
+  Command {
+    name: "login",
+    desc: "Login existing user",
+    args: &[
+      Argument {
+        name: "name",
+        desc: "Name of user logging in",
+      }
+    ],
+  },
+];
+
+const ROOM_COMMANDS: &[Command] = &[
+  Command {
+    name: "join",
+    desc: "Join new room",
+    args: &[
+      Argument {
+        name: "room",
+        desc: "Name of room to join",
+      }
+    ],
+  },
+  Command {
+    name: "leave",
+    desc: "Leave room",
+    args: &[],
+  },
+  Command {
+    name: "enter",
+    desc: "Enter room",
+    args: &[
+      Argument {
+        name: "room",
+        desc: "Name of room to enter",
+      }
+    ],
+  },
+  Command {
+    name: "exit",
+    desc: "Exit room",
+    args: &[],
+  },
+  Command {
+    name: "create",
+    desc: "Create new room",
+    args: &[
+      Argument {
+        name: "room",
+        desc: "Name of room to create",
+      }
+    ],
+  },
+  Command {
+    name: "delete",
+    desc: "Delete room permanently",
+    args: &[
+      Argument {
+        name: "room",
+        desc: "Name of room to delete",
+      }
+    ],
+  },
+  Command {
+    name: "rooms",
+    desc: "List available rooms",
+    args: &[],
+  },
+];
+
+/*
+ * Print out command (part of help command)
+ */
+fn print_command(command: &Command) {
+  print!("{:<6}", command.name.red());
+
+  for arg in command.args {
+    print!(" <{}>", arg.name.blue());
+  }
+
+  println!("\n  {}", command.desc);
+
+  for arg in command.args {
+    println!("    {:<4} {}", arg.name.blue(), arg.desc);
+  }
+
+  println!();
+}
+
+/*
+ * Handle help command:
+ * - print out available commands
+ */
+fn handle_help(_args: &[&str]) {
+  println!("Available commands:");
+
+  for command in COMMANDS {
+    print_command(command);
+  }
+
+  println!("User commands:");
+  for command in USER_COMMANDS {
+    print_command(command);
+  }
+
+  println!("Room commands:");
+  for command in ROOM_COMMANDS {
+    print_command(command);
+  }
+}
+
+/*
+ *
+ */
 fn handle_signup(args: &[&str]) {
-  let user = match get_string(args, "Name: ") {
+  let user = match get_arg_or_string(args, "Name: ") {
     Some(user) => user,
     None => {
       println!("No user provided");
@@ -89,7 +228,7 @@ fn handle_signup(args: &[&str]) {
   };
   
   let confirm = match get_password("Confirm: ") {
-    Some(pw) => pw,
+    Some(confirm) => confirm,
     None => {
       println!("No confirm provided");
       return;
@@ -104,8 +243,11 @@ fn handle_signup(args: &[&str]) {
   println!("Signing up ({} {})", user, password);
 }
 
+/*
+ *
+ */
 fn handle_login(args: &[&str]) {
-  let user = match get_string(args, "Name: ") {
+  let user = match get_arg_or_string(args, "Name: ") {
     Some(user) => user,
     None => {
       println!("No user provided");
@@ -124,12 +266,18 @@ fn handle_login(args: &[&str]) {
   println!("Logging in ({} {})", user, password);
 }
 
+/*
+ *
+ */
 fn handle_logout(_args: &[&str]) {
   println!("Logging out!");
 }
 
+/*
+ *
+ */
 fn handle_create(args: &[&str]) {
-  let room = match get_string(args, "Room: ") {
+  let room = match get_arg_or_string(args, "Room: ") {
     Some(room) => room,
     None => {
       println!("No room provided");
@@ -138,7 +286,7 @@ fn handle_create(args: &[&str]) {
   };
 
   let password = match get_password("Password: ") {
-    Some(pw) => pw,
+    Some(password) => password,
     None => {
       println!("No password provided");
       return;
@@ -146,7 +294,7 @@ fn handle_create(args: &[&str]) {
   };
 
   let confirm = match get_password("Confirm: ") {
-    Some(pw) => pw,
+    Some(confirm) => confirm,
     None => {
       println!("No confirm provided");
       return;
@@ -161,8 +309,11 @@ fn handle_create(args: &[&str]) {
   println!("Creating room {}", room);
 }
 
+/*
+ *
+ */
 fn handle_delete(args: &[&str]) {
-  let room = match get_string(args, "Room: ") {
+  let room = match get_arg_or_string(args, "Room: ") {
     Some(room) => room,
     None => {
       println!("No room provided");
@@ -171,7 +322,7 @@ fn handle_delete(args: &[&str]) {
   };
 
   let password = match get_password("Password: ") {
-    Some(pw) => pw,
+    Some(password) => password,
     None => {
       println!("No password provided");
       return;
@@ -181,8 +332,11 @@ fn handle_delete(args: &[&str]) {
   println!("Deleting room {}", room);
 }
 
+/*
+ *
+ */
 fn handle_enter(args: &[&str]) {
-  let room = match get_string(args, "Room: ") {
+  let room = match get_arg_or_string(args, "Room: ") {
     Some(room) => room,
     None => {
       println!("No room provided");
@@ -191,7 +345,7 @@ fn handle_enter(args: &[&str]) {
   };
 
   let password = match get_password("Password: ") {
-    Some(pw) => pw,
+    Some(password) => password,
     None => {
       println!("No password provided");
       return;
@@ -201,12 +355,18 @@ fn handle_enter(args: &[&str]) {
   println!("Entering room {}", room);
 }
 
+/*
+ *
+ */
 fn handle_exit(_args: &[&str]) {
   println!("Exiting room");
 }
 
+/*
+ *
+ */
 fn handle_join(args: &[&str]) {
-  let room = match get_string(args, "Room: ") {
+  let room = match get_arg_or_string(args, "Room: ") {
     Some(room) => room,
     None => {
       println!("No room provided");
@@ -215,7 +375,7 @@ fn handle_join(args: &[&str]) {
   };
 
   let password = match get_password("Password: ") {
-    Some(pw) => pw,
+    Some(password) => password,
     None => {
       println!("No password provided");
       return;
@@ -225,8 +385,11 @@ fn handle_join(args: &[&str]) {
   println!("Joining room {}", room);
 }
 
+/*
+ *
+ */
 fn handle_leave(args: &[&str]) {
-  let room = match get_string(args, "Room: ") {
+  let room = match get_arg_or_string(args, "Room: ") {
     Some(room) => room,
     None => {
       println!("No room provided");
@@ -237,14 +400,23 @@ fn handle_leave(args: &[&str]) {
   println!("Leaving room {}", room);
 }
 
+/*
+ *
+ */
 fn handle_rooms(_args: &[&str]) {
   println!("Rooms:");
 }
 
+/*
+ *
+ */
 fn handle_quit(_args: &[&str]) {
   std::process::exit(0);
 }
 
+/*
+ *
+ */
 fn handle_command(input: &str) {
   let parts: Vec<&str> = input[1..].split_whitespace().collect();
 
@@ -279,148 +451,41 @@ fn handle_command(input: &str) {
   }
 }
 
+/*
+ *
+ */
 fn send_message(input: &str) {
   let message = input;
 
   println!("Sending message: {}", message);
 }
 
-fn parse_http_response(reader: &mut BufReader<TcpStream>) -> std::io::Result<HttpResponse> {
-  // Read status line
-  let mut status_line = String::new();
-  reader.read_line(&mut status_line)?;
 
-  let mut parts = status_line.trim().splitn(3, ' ');
-  let version = parts.next().unwrap_or("").to_string();
-  let status = parts.next().unwrap_or("0").parse::<u16>().unwrap_or(0);
-  let reason = parts.next().unwrap_or("").to_string();
+/*
+ChatGPT got me this idea:
 
-  // Read headers
-  let mut headers = HashMap::new();
-  let mut line = String::new();
-  loop {
-    line.clear();
-    reader.read_line(&mut line)?;
-    if line == "\r\n" {
-      break;
+impl Client {
+    fn connect(addr: &str) -> std::io::Result<Self> {
+        let stream = TcpStream::connect(addr)?;
+        Ok(Self { stream })
     }
-    if let Some((key, value)) = line.trim_end().split_once(":") {
-      headers.insert(key.trim().to_string(), value.trim().to_string());
-    }
-  }
 
-  // Read body if Content-Length is set
-  let mut body = String::new();
-  if let Some(cl) = headers.get("Content-Length") {
-    if let Ok(len) = cl.parse::<usize>() {
-      let mut buf = vec![0; len];
-      reader.read_exact(&mut buf)?;
-      body = String::from_utf8_lossy(&buf).to_string();
+    fn send(&mut self, data: &[u8]) -> std::io::Result<()> {
+        use std::io::Write;
+        self.stream.write_all(data)
     }
-  }
-
-  Ok(HttpResponse {
-    version,
-    status,
-    reason,
-    headers,
-    body,
-  })
 }
+*/
 
-fn parse_http_request(reader: &mut BufReader<TcpStream>) -> Result<Option<HttpRequest>, std::io::Error> {
-  let mut request_line = String::new();
-  let bytes_read = reader.read_line(&mut request_line)?;
-
-  if bytes_read == 0 {
-    // Connection closed
-    return Ok(None);
-  }
-
-  let mut parts = request_line.trim().split_whitespace();
-  let method = parts.next().unwrap_or("").to_string();
-  let path = parts.next().unwrap_or("").to_string();
-  let version = parts.next().unwrap_or("").to_string();
-
-  let mut headers = HashMap::new();
-  let mut line = String::new();
-
-  // Read headers
-  loop {
-    line.clear();
-    reader.read_line(&mut line)?;
-    let line_trimmed = line.trim();
-    if line_trimmed.is_empty() {
-      break; // End of headers
-    }
-    if let Some((key, value)) = line_trimmed.split_once(":") {
-      headers.insert(
-        key.trim().to_string(),
-        value.trim().to_string(),
-      );
-    }
-  }
-
-  let mut body = String::new();
-  if let Some(content_length) = headers.get("Content-Length") {
-    if let Ok(len) = content_length.parse::<usize>() {
-      let mut buf = vec![0; len];
-      reader.read_exact(&mut buf)?;
-      body = String::from_utf8_lossy(&buf).to_string();
-    }
-  }
-
-  Ok(Some(HttpRequest {
-    method,
-    path,
-    version,
-    headers,
-    body,
-  }))
-}
-
-fn create_request(method: &str, path: &str, body: &str) {
-  format!(
-    "{} {} HTTP/1.1\r\n\
-      Content-Length: {}\r\n\
-      Content-Type: application/x-www-form-urlencoded\r\n\
-      \r\n\
-      {}",
-    method,
-    path,
-    body.len(),
-    body
-  )
-}
-
+/*
+ *
+ */
 fn main() {
   let body = "username=alice&password=secret";
 
-  let request = create_request("POST", "/users", body);
-
   match TcpStream::connect("127.0.0.1:7878") {
     Ok(mut stream) => {
-      stream.write_all(request.as_bytes()).expect("Failed to send request");
-
       let mut reader = BufReader::new(stream.try_clone().unwrap());
-
-      match parse_http_response(&mut reader) {
-        Ok(response) => {
-          println!("--- Parsed Request ---");
-          println!("Version: {}", response.version);
-          println!("Status: {}", response.status);
-          println!("Reason: {}", response.reason);
-          println!("Headers:");
-          for (k, v) in &response.headers {
-            println!("  {}: {}", k, v);
-          }
-          println!("Body:\n{}", response.body);
-          println!("----------------------");
-        }
-        Err(e) => {
-          return;
-        }
-      }
     }
     Err(e) => {
       eprintln!("Failed to connect: {}", e);
