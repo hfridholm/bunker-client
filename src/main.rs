@@ -3,12 +3,52 @@
  */
 
 use std::{
-  io::{self, Read, Write},
+  io::{self, Read, Write, BufReader, BufRead},
   net::{TcpStream},
   thread,
 };
+
+use serde::{
+  Deserialize,
+  de::DeserializeOwned,
+  Serialize,
+};
+
 use rpassword;
 use colored::Colorize;
+
+/*
+ *
+ */
+fn recv<T: DeserializeOwned> (reader: &mut BufReader<TcpStream>) -> io::Result<T> {
+  let mut line = String::new();
+
+  let bytes = reader.read_line(&mut line)?;
+
+  if bytes == 0 {
+    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "client disconnected"));
+  }
+
+  let value = serde_json::from_str(line.trim_end())
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+  Ok(value)
+}
+
+/*
+ *
+ */
+fn send<T: Serialize> (stream: &mut TcpStream, value: &T) -> io::Result<()> {
+  let mut json = serde_json::to_string(value)
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+  json.push('\n');
+
+  stream.write_all(json.as_bytes())?;
+  stream.flush()?;
+
+  Ok(())
+}
 
 /*
  * Get the first argument or else prompt the user for a string
@@ -205,6 +245,20 @@ fn handle_help(_args: &[&str]) {
   for command in ROOM_COMMANDS {
     print_command(command);
   }
+}
+
+#[derive(Serialize)]
+struct Request {
+  action:  String,
+  name:    Option<String>,
+  message: Option<String>,
+}
+
+#[derive(Deserialize, Debug)]
+struct Response {
+  action:  String,
+  user:    Option<String>,
+  message: Option<String>,
 }
 
 /*
@@ -454,10 +508,14 @@ fn handle_command(input: &str) {
 /*
  *
  */
-fn send_message(input: &str) {
-  let message = input;
+fn send_message(stream: &mut TcpStream, message: &str) -> io::Result<()> {
+  send(stream, &Request {
+    name:   None,
+    action: "message".to_string(),
+    message: Some(message.to_string()),
+  })?;
 
-  println!("Sending message: {}", message);
+  Ok(())
 }
 
 
@@ -481,21 +539,21 @@ impl Client {
  *
  */
 fn run_reader(mut stream: TcpStream) -> io::Result<()> {
-  let mut buffer = [0u8; 1024];
+  let mut reader = BufReader::new(stream.try_clone()?);
 
   loop {
-    match stream.read(&mut buffer) {
-      Ok(0) => {
-        println!("Connection closed");
-        break;
+    let response: Response = recv(&mut reader)?;
+
+    match response.action.as_str() {
+      "message" => {
+        let user = response.user.as_deref().unwrap_or("anonymous");
+
+        if let Some(msg) = response.message {
+          println!("[{}]: {}", user, msg);
+        }
       }
-      Ok(n) => {
-        println!("Received: {}", String::from_utf8_lossy(&buffer[..n]));
-      }
-      Err(e) => {
-        eprintln!("Read error: {e}");
-        return Err(e);
-      }
+
+      _ => println!("Unknown action: {}", response.action),
     }
   }
 
@@ -511,7 +569,7 @@ fn run_writer(mut stream: TcpStream) -> io::Result<()> {
   let mut input = String::new();
 
   loop {
-    print!("> ");
+    // print!("> ");
     // Propagate error instead of unwrap
     stdout.flush()?;
 
@@ -529,10 +587,8 @@ fn run_writer(mut stream: TcpStream) -> io::Result<()> {
     if input.starts_with('/') {
       handle_command(&input);
     } else {
-      send_message(&input);
+      send_message(&mut stream, &input);
     }
-
-    stream.write_all(input.as_bytes())?;
   }
 }
 
@@ -540,9 +596,17 @@ fn run_writer(mut stream: TcpStream) -> io::Result<()> {
  *
  */
 fn main() -> io::Result<()> {
+  let name = get_arg_or_string(&[], "Name: ");
+
   // Try to connect to server
   match TcpStream::connect("127.0.0.1:7878") {
-    Ok(stream) => {
+    Ok(mut stream) => {
+      send(&mut stream, &Request {
+        name:    name,
+        action:  "connect".to_string(),
+        message: None,
+      })?;
+
       let reader_stream = stream.try_clone()?;
 
       let reader_handle = thread::spawn(move || {
